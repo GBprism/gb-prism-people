@@ -15,6 +15,7 @@ import { projectScreen } from '/screens/project.js';
 import { boardScreen } from '/screens/board.js';
 import { discussionScreen } from '/screens/discussion.js';
 import { requestsScreen } from '/screens/requests.js';
+import { tasksScreen } from '/screens/tasks.js';
 import { projectsScreen } from '/screens/projects.js';
 import { historyScreen } from '/screens/history.js';
 import { reviewScreen } from '/screens/review.js';
@@ -69,7 +70,7 @@ function errorBox(e) {
 // --------------------------------------------------------------- shell --
 let ME = null;
 const routes = [
-  [/^#\/?$/, home], [/^#\/performance$/, () => myPerformanceScreen({ api })], [/^#\/performance\/review\/([\w-]+)$/, (id) => perfReviewScreen({ api, id })], [/^#\/manager\/performance(?:\?(.*))?$/, (query) => teamPerformanceScreen({ api, me: ME, query })],
+  [/^#\/?$/, home], [/^#\/tasks(?:\?(.*))?$/, (query) => tasksScreen({ api, me: ME, query })], [/^#\/performance$/, () => myPerformanceScreen({ api })], [/^#\/performance\/review\/([\w-]+)$/, (id) => perfReviewScreen({ api, id })], [/^#\/manager\/performance(?:\?(.*))?$/, (query) => teamPerformanceScreen({ api, me: ME, query })],
   [/^#\/admin\/performance$/, () => perfSetupScreen({ api })], [/^#\/admin\/calibration$/, () => calibrationScreen({ api })], [/^#\/admin\/promotions$/, () => promotionsScreen({ api })], [/^#\/admin\/compensation$/, () => compensationScreen({ api, me: ME })], [/^#\/admin\/pms-history$/, () => perfImportScreen({ api })], [/^#\/admin\/records(?:\?(.*))?$/, (query) => recordsScreen({ api, query })], [/^#\/my-record$/, () => myRecordScreen({ api })], [/^#\/(?:inbox|manager)$/, () => approvalsScreen({ api, me: ME })], [/^#\/manager\/reviews$/, () => teamReviewsScreen({ api, me: ME })],
   [/^#\/project\/([\w-]+)$/, (id) => projectScreen({ api, me: ME, id })], [/^#\/project\/([\w-]+)\/board(?:\?(.*))?$/, (id, query) => boardScreen({ api, me: ME, id, query })],
   [/^#\/project\/([\w-]+)\/discussion(?:\?(.*))?$/, (id, query) => discussionScreen({ api, me: ME, id, query })], [/^#\/card\/([\w-]+)$/, openCardLink], [/^#\/requests$/, () => requestsScreen({ api, me: ME })], [/^#\/review\/(.+)$/, (id) => reviewScreen({ api, id, me: ME })], [/^#\/timeoff$/, () => timeoffScreen({ api })], [/^#\/request\/(.+)$/, (id) => requestScreen({ api, id })],

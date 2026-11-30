@@ -629,6 +629,23 @@ export const MIGRATIONS = [
    CREATE INDEX perf_snapshots_user ON perf_snapshots(user_id, project_id);
    CREATE INDEX comp_records_user ON comp_records(user_id, year);
    CREATE TABLE plan_founder_confirmations (plan_id TEXT NOT NULL REFERENCES plans(id), founder_id TEXT NOT NULL, fingerprint TEXT NOT NULL, confirmed_at TEXT NOT NULL, PRIMARY KEY (plan_id, founder_id));`,
+
+  // ---- 025 daily tasks: a task may belong to no project (personal or assigned by a colleague); colour labels ----
+  // The table is rebuilt with the same ids (SQLite cannot drop NOT NULL), foreign keys off around it.
+  { fkOff: true, sql: `CREATE TABLE deliverables_v25 (
+     id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, project_id TEXT REFERENCES projects(id),
+     workstream TEXT, title TEXT NOT NULL, version TEXT, milestone TEXT, due_date TEXT,
+     status TEXT NOT NULL DEFAULT 'in_progress', drive_url TEXT,
+     qa_reviewer_id TEXT REFERENCES users(id), acceptance TEXT, deliverable_type TEXT, submitted_by TEXT, submitted_at TEXT, position REAL,
+     owner_id TEXT REFERENCES users(id), description TEXT, expected_output TEXT, blocked_reason TEXT, blocked_by TEXT, blocked_at TEXT,
+     review_passed_by TEXT, review_passed_at TEXT, source_message_id TEXT, created_by TEXT, created_at TEXT, updated_at TEXT, rev INTEGER NOT NULL DEFAULT 0,
+     labels_json TEXT);
+   INSERT INTO deliverables_v25 (id, tenant_id, project_id, workstream, title, version, milestone, due_date, status, drive_url, qa_reviewer_id, acceptance, deliverable_type, submitted_by, submitted_at, position, owner_id, description, expected_output, blocked_reason, blocked_by, blocked_at, review_passed_by, review_passed_at, source_message_id, created_by, created_at, updated_at, rev) SELECT id, tenant_id, project_id, workstream, title, version, milestone, due_date, status, drive_url, qa_reviewer_id, acceptance, deliverable_type, submitted_by, submitted_at, position, owner_id, description, expected_output, blocked_reason, blocked_by, blocked_at, review_passed_by, review_passed_at, source_message_id, created_by, created_at, updated_at, rev FROM deliverables;
+   DROP TABLE deliverables;
+   ALTER TABLE deliverables_v25 RENAME TO deliverables;
+   CREATE INDEX deliverables_owner ON deliverables(owner_id);
+   CREATE INDEX deliverables_project ON deliverables(project_id, status);
+   CREATE INDEX deliverables_creator ON deliverables(created_by);` },
 ];
 
 export function openDb(file = process.env.DB_FILE || 'data/prism-people.db') {

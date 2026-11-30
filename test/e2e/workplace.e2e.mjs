@@ -37,7 +37,7 @@ test('workplace: expense with receipt, timesheet, letter, policy, deliverable ch
   try {
     const emp = await pageAs(SYN.emp);
     // expenses: claim → line with receipt → submit
-    await emp.click('a.nav-item[href="#/active"]'); await emp.click('a.section-tab[href="#/requests"]'); await emp.click('a.request-link[href="#/expenses"]'); await emp.getByRole('button', { name: 'New claim' }).click();
+    await emp.click('a.nav-item[href="#/tasks"]'); await emp.click('a.section-tab[href="#/requests"]'); await emp.click('a.request-link[href="#/expenses"]'); await emp.getByRole('button', { name: 'New claim' }).click();
     await emp.fill('#nc-title', 'Client workshop'); await emp.getByRole('button', { name: 'Create claim' }).click();
     await emp.waitForSelector('#ex-date');
     await emp.fill('#ex-date', '2026-03-02'); await emp.selectOption('#ex-cat', 'Taxi/Bus/Tube/Tram'); await emp.fill('#ex-desc', 'Taxi to client');

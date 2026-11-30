@@ -625,6 +625,11 @@ export function buildApi(db) {
   r.post('/api/performance/imports/worksheet', async ({ actor, ctx, raw }) => phist.previewWorksheet(db, actor, { filename: q(ctx, 'filename'), buffer: raw, year: Number(q(ctx, 'year')) || 2025 }), { raw: true });
   r.post('/api/performance/imports/:id/apply', ({ actor, params, body }) => phist.applyBatch(db, actor, params.id, body || {}));
   r.post('/api/performance/imports/:id/discard', ({ actor, params }) => phist.discardBatch(db, actor, params.id));
+  // ------------------------------------------------------- daily tasks --
+  r.get('/api/tasks', ({ actor, ctx }) => board.myBoard(db, actor, { view: q(ctx, 'view') || 'mine' }));
+  r.post('/api/tasks', ({ actor, body }) => board.createTask(db, actor, body || {}));
+  r.post('/api/tasks/:id/archive', ({ actor, params }) => board.archiveTask(db, actor, params.id));
+  r.post('/api/tasks/:id/move', ({ actor, params, body }) => board.moveTask(db, actor, params.id, body || {}));
   r.get('/api/projects/:id/board', ({ actor, params }) => board.boardView(db, actor, params.id));
   r.get('/api/projects/:id/people', ({ actor, params }) => { board.projectAccess(db, actor, params.id); return board.participants(db, params.id).map((id) => ({ id, name: db.prepare('SELECT name FROM users WHERE id = ?').get(id).name })); });
   r.get('/api/projects/:id/discussion', ({ actor, params }) => msg.projectConversation(db, actor, params.id));

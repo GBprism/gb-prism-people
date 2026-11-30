@@ -9,7 +9,7 @@ import { h, icon, avatar, button, openDrawer } from '/ui.js';
 /** Destinations of "My workspace". */
 export const AREAS = {
   home: { title: 'Home', icon: 'house', href: '#/' },
-  work: { title: 'My Work', icon: 'briefcase', href: '#/active' },
+  work: { title: 'My Work', icon: 'briefcase', href: '#/tasks' },
   growth: { title: 'My Growth', icon: 'trending-up', href: '#/performance' },
   company: { title: 'Company', icon: 'building-2', href: '#/team' },
 };
@@ -19,6 +19,7 @@ const isMgr = (me) => !!me.nav.manager;
 export const PAGES = [
   { key: 'home', re: /^#\/?$/, href: '#/', title: 'Home', icon: 'house', area: 'home', desc: null },
   // ---- My Work
+  { key: 'tasks', re: /^#\/tasks(\?.*)?$/, href: '#/tasks', title: 'Tasks', icon: 'list-checks', area: 'work', tab: 'Tasks', desc: 'Your daily board — add a card, assign it with @name, drag it to Doing and Done' },
   { key: 'active', re: /^#\/active$/, href: '#/active', title: 'Projects', icon: 'briefcase', area: 'work', tab: 'Projects', desc: 'The engagements you work on and everything running at GB' },
   { key: 'project', re: /^#\/project\//, title: 'Project', icon: 'briefcase', area: 'work', tabOf: 'active', desc: null },
   { key: 'card', re: /^#\/card\//, title: 'Task', icon: 'list-checks', area: 'work', tabOf: 'active', desc: null },
@@ -211,6 +212,7 @@ export function mountShell({ me, api, onSignOut }) {
       ...pages.map((p) => ({ group: 'Pages', label: p.title, sub: p.desc, iconName: p.icon, href: p.href })),
       ...projects.map((p) => ({ group: 'Projects', label: p.name, sub: [p.client_name, p.lead_name ? `Lead ${p.lead_name}` : null].filter(Boolean).join(' · '), iconName: 'briefcase', href: `#/project/${p.id}` })),
       ...people.map((u) => ({ group: 'People', label: u.name, sub: 'Team directory', iconName: 'user', href: '#/team' })),
+      { group: 'Actions', label: 'Add a task', iconName: 'plus', href: '#/tasks' },
       { group: 'Actions', label: 'Request time off', iconName: 'plus', href: '#/timeoff' },
       { group: 'Actions', label: 'Submit an expense', iconName: 'plus', href: '#/expenses' },
       { group: 'Actions', label: 'Edit my profile & CV', iconName: 'pencil', href: '#/profile?edit=1' },

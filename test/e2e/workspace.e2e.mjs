@@ -100,7 +100,7 @@ test('employee edits their projects and sends for approval; lead approves; draft
   };
   try {
     const emp = await pageAs(SYN.emp);
-    await emp.click('a.nav-item[href="#/active"]'); await emp.getByRole('button', { name: 'Update my projects' }).click();
+    await emp.click('a.nav-item[href="#/tasks"]'); await emp.click('a.section-tab[href="#/active"]'); await emp.getByRole('button', { name: 'Update my projects' }).click();
     await emp.selectOption('select[aria-label="Project"]', 'prj_gamma'); await emp.fill('input[aria-label="Your role"]', 'analyst');
     await emp.getByRole('button', { name: 'Send for approval' }).click(); await emp.waitForSelector('text=Waiting for approval');
     assert.match(await emp.textContent('.req-pending'), /Join Project Gamma — BPM as analyst/);
