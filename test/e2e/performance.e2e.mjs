@@ -48,7 +48,7 @@ test('performance process: employee → manager → founders, private release', 
     await emp.getByRole('button', { name: 'Save priorities' }).click(); await emp.waitForSelector('text=Saved');
     // manager agrees, records June coaching
     const mgr = await pageAs(SYN.manager);
-    await go(mgr, '#/manager/performance'); await mgr.click('a:has-text("Eli Employee")'); await mgr.waitForSelector('text=Priorities');
+    await go(mgr, '#/manager/performance'); await mgr.click('a:has-text("Eli Employee")'); await mgr.waitForSelector('.card-header:has-text("Priorities")');
     await mgr.getByRole('button', { name: 'Agree priorities' }).click(); await mgr.waitForSelector('text=/Agreed/');
     await mgr.getByRole('button', { name: 'Record coaching' }).click(); await mgr.selectOption('#c-m', '6');
     await mgr.fill('#c-s', 'Clear structure'); await mgr.fill('#c-i', 'Escalate data risks earlier'); await mgr.fill('#c-n', 'Run workshop 3'); await mgr.getByRole('button', { name: 'Save', exact: true }).click(); await mgr.waitForSelector('text=career conversation');

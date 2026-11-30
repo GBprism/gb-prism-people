@@ -312,3 +312,15 @@ A Trello-style board for every employee: To do → Doing → Done.
 - **Project tasks** assigned to you also appear on this board. They open on their project board and keep the project's review rules.
 
 Migration 025 rebuilds the task table so a task can exist without a project. Existing records and ids are kept.
+
+## Trello features on Tasks, and the notification bell
+
+- **Bell (top right, every page).** Lists every notification: assignments, comments, mentions, due dates, approvals and results. The same events are emailed to anyone who has email notifications on (My profile).
+- **Members:** several people on one card. They see it on their board and are notified.
+- **Watch** a card to hear about every comment, move and due-date change.
+- **Start date** and a **reminder** per card: 1 day before (default), 2 days before, on the day, or none. Overdue is sent once.
+- **Repeat:** every day, every working day (Sun–Thu), weekly or monthly. When the card is done, the next one appears in To do with the same labels, members and checklist (unticked). In quick add, write "every week" (or "weekly" at the end).
+- **Filters:** search, label and member filters, an **Archived** list with Restore, and a **Calendar** view by due date.
+- **Copy** a card, or **move** a personal card onto a project board you are on.
+
+Migration 026 adds the notifications, card members and watchers tables, and the start date, reminder and repeat fields.

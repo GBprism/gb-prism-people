@@ -45,13 +45,21 @@ function cardAccess(db, actor, cardId) {
   const c = db.prepare('SELECT d.* FROM deliverables d WHERE d.id = ? AND d.tenant_id = ?').get(cardId, actor.tenantId);
   if (!c) throw notFound();
   if (!c.project_id) {
-    // a task outside any project: only the person it is assigned to, whoever created it, and its reviewer
-    if (![c.owner_id, c.created_by, c.qa_reviewer_id].includes(actor.id)) throw notFound();
+    // a task outside any project: the people on it (assignee, members), whoever created it, and its reviewer
+    if (!involved(db, c).includes(actor.id)) throw notFound();
     return { c, p: { id: null, name: 'Tasks', lead_user_id: c.created_by }, onTeam: true, manage: c.created_by === actor.id || c.owner_id === actor.id, lead: false, personal: true };
   }
   return { c, ...projectAccess(db, actor, c.project_id) };
 }
-const canSeeCard = (db, actor, c) => (c.project_id ? canSeeProject(db, actor, c.project_id) : [c.owner_id, c.created_by, c.qa_reviewer_id].includes(actor.id));
+const memberIds = (db, cardId) => db.prepare('SELECT user_id FROM card_members WHERE card_id = ?').all(cardId).map((r) => r.user_id);
+const watcherIds = (db, cardId) => db.prepare('SELECT user_id FROM card_watchers WHERE card_id = ?').all(cardId).map((r) => r.user_id);
+/** Everyone attached to a task outside a project. */
+function involved(db, c) { return [...new Set([c.owner_id, c.created_by, c.qa_reviewer_id, ...memberIds(db, c.id)].filter(Boolean))]; }
+const canSeeCard = (db, actor, c) => (c.project_id ? canSeeProject(db, actor, c.project_id) : involved(db, c).includes(actor.id));
+/** People who hear about a card's activity: assignee, members, watchers (and the creator of a personal task). */
+const audience = (db, c) => [...new Set([c.owner_id, ...memberIds(db, c.id), ...watcherIds(db, c.id), c.project_id ? null : c.created_by].filter(Boolean))];
+const REPEAT = ['daily', 'weekdays', 'weekly', 'monthly'];
+const REMINDER = ['none', 'same', '1d', '2d'];
 export const LABEL_COLORS = 6;
 function cleanLabels(list) {
   if (!Array.isArray(list)) throw bad('Labels are a list');
@@ -104,6 +112,8 @@ function cardRow(db, c) {
     checklist: { total: chk.n, done: chk.d }, links: db.prepare('SELECT COUNT(*) n FROM card_links WHERE card_id = ?').get(c.id).n + (c.drive_url ? 1 : 0),
     comments: db.prepare('SELECT COUNT(*) n FROM card_comments WHERE card_id = ?').get(c.id).n, position: c.position, rev: c.rev,
     labels: c.labels_json ? JSON.parse(c.labels_json) : [], created_by: c.created_by, creator: userName(db, c.created_by),
+    members: memberIds(db, c.id).map((id) => ({ id, name: userName(db, id) })), watcher_ids: watcherIds(db, c.id),
+    start_date: c.start_date || null, reminder: c.reminder || '1d', repeat: c.repeat || null,
     project: c.project_id ? db.prepare('SELECT name FROM projects WHERE id = ?').get(c.project_id)?.name || null : null };
 }
 
@@ -162,6 +172,19 @@ export function updateCard(db, actor, cardId, b = {}) {
   const team = c.project_id ? participants(db, c.project_id) : db.prepare('SELECT id FROM users WHERE tenant_id = ? AND active = 1').all(actor.tenantId).map((u) => u.id);
   const set = {}; const notes = [];
   if ('labels' in b) { const l = JSON.stringify(cleanLabels(b.labels)); if (l !== (c.labels_json || '[]')) { set.labels_json = l; notes.push('labels'); } }
+  if ('start_date' in b) { if (b.start_date && !isDate(b.start_date)) throw bad('Start date must be a date'); if ((b.start_date || null) !== (c.start_date || null)) { set.start_date = b.start_date || null; notes.push(`start ${b.start_date || 'cleared'}`); } }
+  if ('reminder' in b) { if (!REMINDER.includes(b.reminder)) throw bad('Reminder is none, on the day, 1 or 2 days before'); if (b.reminder !== (c.reminder || '1d')) set.reminder = b.reminder; }
+  if ('repeat' in b) { const r = b.repeat || null; if (r && !REPEAT.includes(r)) throw bad('Repeat is daily, weekdays, weekly or monthly'); if (r !== (c.repeat || null)) { set.repeat = r; notes.push(r ? `repeats ${r}` : 'no longer repeats'); } }
+  let addedMembers = [];
+  if (Array.isArray(b.members)) {
+    const want = [...new Set(b.members)].filter((u) => u !== c.owner_id);
+    for (const u of want) if (!team.includes(u)) throw bad(c.project_id ? 'Members must be on this project' : 'Choose colleagues');
+    const cur = memberIds(db, c.id);
+    for (const u of cur.filter((x) => !want.includes(x))) db.prepare('DELETE FROM card_members WHERE card_id = ? AND user_id = ?').run(c.id, u);
+    addedMembers = want.filter((x) => !cur.includes(x));
+    for (const u of addedMembers) db.prepare('INSERT INTO card_members (card_id, user_id, added_by, added_at) VALUES (?,?,?,?)').run(c.id, u, actor.id, now());
+    if (addedMembers.length || cur.some((x) => !want.includes(x))) notes.push('members');
+  }
   for (const [k, n] of Object.entries(FIELDS)) if (k in b) { const v = clip(b[k], n) || null; if (k === 'title' && !v) throw bad('A card needs a title'); if (v !== c[k]) { set[k] = v; notes.push(k.replace('_', ' ')); } }
   if ('due_date' in b) { if (b.due_date && !isDate(b.due_date)) throw bad('Due date must be a date'); if ((b.due_date || null) !== c.due_date) { set.due_date = b.due_date || null; notes.push(`due ${b.due_date || 'cleared'}`); } }
   if ('drive_url' in b) { if (b.drive_url && !okUrl(b.drive_url)) throw bad('Paste a full https:// link'); if ((b.drive_url || null) !== c.drive_url) { set.drive_url = b.drive_url || null; notes.push('working file'); } }
@@ -170,11 +193,13 @@ export function updateCard(db, actor, cardId, b = {}) {
     if (b.reviewer_id && !team.includes(b.reviewer_id) && !manage) throw bad('The reviewer must be on this project');
     set.qa_reviewer_id = b.reviewer_id || null; notes.push(`reviewer ${userName(db, b.reviewer_id) || 'cleared'}`);
   }
-  if (!Object.keys(set).length) return cardRow(db, c);
-  db.prepare(`UPDATE deliverables SET ${Object.keys(set).map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...Object.values(set), c.id);
+  if (!Object.keys(set).length && !notes.length) return cardRow(db, c);
+  if (Object.keys(set).length) db.prepare(`UPDATE deliverables SET ${Object.keys(set).map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...Object.values(set), c.id);
   touch(db, c.id);
   activity(db, c, actor.id, 'edited', notes.join(', '));
   const send = alerts(db, actor.tenantId);
+  if (addedMembers.length) send(addedMembers.filter((u) => u !== actor.id), { event: 'card.member', key: `member:${c.id}:${now().slice(0, 16)}`, link: link(c), subject: `${actor.name} added you to “${set.title || c.title}”`, text: `${actor.name} added you to the card “${set.title || c.title}”${c.project_id ? ` on ${p.name}` : ''}.` });
+  if (set.due_date !== undefined) send(watcherIds(db, c.id).filter((u) => u !== actor.id), { event: 'card.due_changed', key: `due:${c.id}:${set.due_date}`, link: link(c), subject: `Due date changed: ${c.title}`, text: `${actor.name} changed the due date of “${c.title}” to ${set.due_date || 'none'}.` });
   if (set.owner_id && set.owner_id !== actor.id) send(set.owner_id, { event: 'card.assigned', key: `assign:${c.id}:${set.owner_id}`, link: link(c), subject: `Assigned to you: ${set.title || c.title}`, text: c.project_id ? `${actor.name} assigned you “${set.title || c.title}” on ${p.name}.` : `${actor.name} assigned you a task: “${set.title || c.title}”${(set.due_date || c.due_date) ? `, due ${set.due_date || c.due_date}` : ''}.` });
   return cardRow(db, db.prepare('SELECT * FROM deliverables WHERE id = ?').get(c.id));
 }
@@ -234,6 +259,10 @@ export function moveCard(db, actor, cardId, { status, before_id = null, after_id
   touch(db, c.id);
   if (to !== from) {
     activity(db, c, actor.id, 'moved', `${LABEL[from]} → ${LABEL[to]}`);
+    if (to === 'accepted') {
+      send(audience(db, c).filter((u) => u !== actor.id), { event: 'card.done', key: `done:${c.id}:${now().slice(0, 16)}`, link: link(c), subject: `Done: ${c.title}`, text: `${actor.name} completed “${c.title}”${c.project_id ? ` on ${p.name}` : ''}.` });
+      if (c.repeat) nextOccurrence(db, actor, c);
+    } else send(watcherIds(db, c.id).filter((u) => u !== actor.id), { event: 'card.moved', key: `moved:${c.id}:${now().slice(0, 16)}`, link: link(c), subject: `${c.title} → ${LABEL[to]}`, text: `${actor.name} moved “${c.title}” to ${LABEL[to]}.` });
     // only the moves that ask someone to act are announced; routine moves stay quiet
     if (to === 'submitted' && set.qa_reviewer_id !== actor.id) send(set.qa_reviewer_id, { event: 'card.review', key: `review:${c.id}:${set.submitted_at}`, link: link(c), subject: `Review requested: ${c.title}`, text: `${actor.name} sent “${c.title}” (${p.name}) to you for internal review.` });
     if (from === 'submitted' && ['todo', 'in_progress'].includes(to) && c.owner_id && c.owner_id !== actor.id) send(c.owner_id, { event: 'card.changes', key: `changes:${c.id}:${now()}`, link: link(c), subject: `Changes requested: ${c.title}`, text: `${actor.name} sent “${c.title}” back for changes. See the comments on the card.` });
@@ -292,7 +321,9 @@ export function addComment(db, actor, cardId, { body, mentions = [] } = {}) {
   activity(db, c, actor.id, 'commented');
   const send = alerts(db, actor.tenantId);
   recordMentions(db, actor, { projectId: c.project_id, userIds: mentions, cardId: c.id, commentId: id, send, where: c.project_id ? `on “${c.title}” (${p.name})` : `on the task “${c.title}”`, href: link(c, `&comment=${id}`),
-    allowedIds: c.project_id ? null : [c.owner_id, c.created_by, c.qa_reviewer_id].filter(Boolean) });
+    allowedIds: c.project_id ? null : involved(db, c) });
+  // everyone else on the card hears about the comment once (people just mentioned are not emailed twice)
+  send(audience(db, c).filter((u) => u !== actor.id), { event: 'card.comment', key: `comment:${id}`, link: link(c, `&comment=${id}`), subject: `${actor.name} commented on “${c.title}”`, text: `${actor.name}: ${t.slice(0, 300)}` });
   return { id };
 }
 
@@ -305,8 +336,8 @@ export function myCardItems(db, actor) {
   // my open cards that are due within a week or overdue, blocked, or sent back to me from review
   const sentBack = db.prepare(`SELECT 1 FROM card_activity a WHERE a.card_id = ? AND a.action = 'moved' AND a.detail LIKE 'Internal review →%'
       AND a.created_at >= COALESCE((SELECT MAX(created_at) FROM card_activity WHERE card_id = a.card_id AND action = 'moved' AND detail LIKE '%→ Internal review'), '')`);
-  for (const c of db.prepare(`SELECT d.*, p.name project FROM deliverables d LEFT JOIN projects p ON p.id = d.project_id WHERE d.tenant_id = ? AND d.owner_id = ?
-      AND d.status IN ('todo','in_progress') ORDER BY COALESCE(d.due_date, '9999') LIMIT 40`).all(actor.tenantId, actor.id)) {
+  for (const c of db.prepare(`SELECT d.*, p.name project FROM deliverables d LEFT JOIN projects p ON p.id = d.project_id WHERE d.tenant_id = ? AND (d.owner_id = ? OR d.id IN (SELECT card_id FROM card_members WHERE user_id = ?))
+      AND d.status IN ('todo','in_progress') ORDER BY COALESCE(d.due_date, '9999') LIMIT 40`).all(actor.tenantId, actor.id, actor.id)) {
     const back = !!sentBack.get(c.id);
     if (!(back || c.blocked_reason || (c.due_date && c.due_date <= soon)) || !visible(c.project_id)) continue;
     const where = c.project || (c.created_by && c.created_by !== actor.id ? `From ${userName(db, c.created_by)}` : 'Your tasks');
@@ -329,11 +360,16 @@ export function myCardItems(db, actor) {
 
 /** Daily: the owner hears once when a card is due tomorrow and once when it becomes overdue. */
 export function remindCardsDue(db, tenantId) {
-  const today = todayIn(); const tomorrow = new Date(Date.parse(`${today}T00:00:00Z`) + 864e5).toISOString().slice(0, 10);
-  for (const c of db.prepare("SELECT d.*, COALESCE(p.name, 'your task list') project FROM deliverables d LEFT JOIN projects p ON p.id = d.project_id WHERE d.tenant_id = ? AND d.owner_id IS NOT NULL AND d.status IN ('todo','in_progress') AND d.due_date IS NOT NULL AND d.due_date <= ? AND (p.id IS NULL OR p.status = 'active')").all(tenantId, tomorrow)) {
-    const overdue = c.due_date < today;
-    notify(db, { tenantId, to: c.owner_id, event: overdue ? 'card.overdue' : 'card.due', key: `${overdue ? 'overdue' : 'due'}:${c.id}:${c.due_date}`, link: link(c),
-      subject: overdue ? `Overdue: ${c.title}` : `Due tomorrow: ${c.title}`, text: `“${c.title}” on ${c.project} ${overdue ? `was due ${c.due_date}` : 'is due tomorrow'}.` });
+  // Reminder per card, like Trello: 1 day before (default), 2 days before, on the day, or none. Overdue once.
+  // The assignee and the card's members are told; each reminder is sent once.
+  const today = todayIn(); const plus = (n) => new Date(Date.parse(`${today}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
+  for (const c of db.prepare("SELECT d.*, COALESCE(p.name, 'your task list') project FROM deliverables d LEFT JOIN projects p ON p.id = d.project_id WHERE d.tenant_id = ? AND d.owner_id IS NOT NULL AND d.status IN ('todo','in_progress') AND d.due_date IS NOT NULL AND d.due_date <= ? AND (p.id IS NULL OR p.status = 'active')").all(tenantId, plus(2))) {
+    const r = c.reminder || '1d'; if (r === 'none') continue;
+    const overdue = c.due_date < today; const lead = { same: 0, '1d': 1, '2d': 2 }[r];
+    if (!overdue && c.due_date !== plus(lead)) continue;
+    const when = overdue ? `was due ${c.due_date}` : lead === 0 ? 'is due today' : lead === 1 ? 'is due tomorrow' : `is due on ${c.due_date}`;
+    notify(db, { tenantId, to: [c.owner_id, ...memberIds(db, c.id)], event: overdue ? 'card.overdue' : 'card.due', key: `${overdue ? 'overdue' : `due${lead}`}:${c.id}:${c.due_date}`, link: link(c),
+      subject: overdue ? `Overdue: ${c.title}` : `${lead === 0 ? 'Due today' : lead === 1 ? 'Due tomorrow' : 'Due soon'}: ${c.title}`, text: `“${c.title}” on ${c.project} ${when}.` });
   }
 }
 
@@ -362,8 +398,9 @@ export function createTask(db, actor, b = {}) {
   const status = ['todo', 'in_progress'].includes(b.status) ? b.status : 'todo';
   const pos = (db.prepare('SELECT MAX(position) m FROM deliverables WHERE project_id IS NULL AND status = ? AND tenant_id = ?').get(status, actor.tenantId).m ?? 0) + 1;
   const id = uid('dlv_'); const t = now();
-  db.prepare(`INSERT INTO deliverables (id, tenant_id, project_id, title, due_date, status, owner_id, position, created_by, created_at, updated_at, description, labels_json)
-      VALUES (?,?,NULL,?,?,?,?,?,?,?,?,?,?)`).run(id, actor.tenantId, title, due, status, owner, pos, actor.id, t, t, clip(b.description, 4000) || null, JSON.stringify(cleanLabels(b.labels || [])));
+  const repeat = b.repeat && REPEAT.includes(b.repeat) ? b.repeat : null;
+  db.prepare(`INSERT INTO deliverables (id, tenant_id, project_id, title, due_date, status, owner_id, position, created_by, created_at, updated_at, description, labels_json, repeat)
+      VALUES (?,?,NULL,?,?,?,?,?,?,?,?,?,?,?)`).run(id, actor.tenantId, title, due, status, owner, pos, actor.id, t, t, clip(b.description, 4000) || null, JSON.stringify(cleanLabels(b.labels || [])), repeat);
   const c = db.prepare('SELECT * FROM deliverables WHERE id = ?').get(id);
   activity(db, c, actor.id, 'created', owner !== actor.id ? `assigned to ${userName(db, owner)}` : null);
   if (owner !== actor.id) alerts(db, actor.tenantId)(owner, { event: 'card.assigned', key: `assign:${id}:${owner}`, link: link(c), subject: `New task from ${actor.name}: ${title}`, text: `${actor.name} assigned you a task: “${title}”${due ? `, due ${due}` : ''}.` });
@@ -372,11 +409,13 @@ export function createTask(db, actor, b = {}) {
 
 /** view: 'mine' (assigned to me) | 'assigned' (I gave to others) | 'all' (both) */
 export function myBoard(db, actor, { view = 'mine' } = {}) {
-  const since = new Date(Date.now() - 14 * 864e5).toISOString(); // Done keeps the last two weeks
-  const where = view === 'assigned' ? 'd.created_by = ? AND COALESCE(d.owner_id, \'\') != ?' : view === 'all' ? '(d.owner_id = ? OR d.created_by = ?)' : 'd.owner_id = ? AND ? = ?';
-  const args = view === 'mine' ? [actor.id, 1, 1] : [actor.id, actor.id];
-  const rows = db.prepare(`SELECT d.* FROM deliverables d LEFT JOIN projects p ON p.id = d.project_id WHERE d.tenant_id = ? AND ${where} AND d.status != 'cancelled'
-      AND (d.status NOT IN ('accepted','done') OR COALESCE(d.updated_at, d.created_at, '') >= ?) AND (p.id IS NULL OR p.status = 'active')
+  const since = new Date(Date.now() - (view === 'archived' ? 90 : 14) * 864e5).toISOString(); // Done keeps two weeks; archive three months
+  const mineSql = '(d.owner_id = ? OR d.id IN (SELECT card_id FROM card_members WHERE user_id = ?))';
+  const where = view === 'assigned' ? 'd.created_by = ? AND COALESCE(d.owner_id, \'\') != ?' : view === 'all' || view === 'archived' ? `(${mineSql} OR d.created_by = ?)` : mineSql;
+  const args = view === 'all' || view === 'archived' ? [actor.id, actor.id, actor.id] : [actor.id, actor.id];
+  const archived = view === 'archived';
+  const rows = db.prepare(`SELECT d.* FROM deliverables d LEFT JOIN projects p ON p.id = d.project_id WHERE d.tenant_id = ? AND ${where} AND d.status ${archived ? "= 'cancelled' AND d.project_id IS NULL" : "!= 'cancelled'"}
+      AND (${archived ? "COALESCE(d.updated_at, '') >= ?" : "d.status NOT IN ('accepted','done') OR COALESCE(d.updated_at, d.created_at, '') >= ?"}) AND (p.id IS NULL OR p.status = 'active')
       ORDER BY COALESCE(d.position, 1e9), COALESCE(d.due_date, '9999')`).all(actor.tenantId, ...args, since)
     .filter((c) => canSeeCard(db, actor, c));
   const cards = rows.map((c) => ({ ...cardRow(db, c), column: columnOf(c.status), stage: statusOf(c.status) }));
@@ -402,5 +441,65 @@ export function archiveTask(db, actor, cardId) {
   if (!manage) throw forbid();
   db.prepare("UPDATE deliverables SET status = 'cancelled', rev = rev + 1, updated_at = ? WHERE id = ?").run(now(), c.id);
   activity(db, c, actor.id, 'archived');
+  return { ok: true };
+}
+
+// ------------------------------------------------- Trello extras --
+/** Next date for a repeating card. */
+export function nextDate(from, repeat) {
+  const d = new Date(`${from}T00:00:00Z`);
+  if (repeat === 'daily') d.setUTCDate(d.getUTCDate() + 1);
+  else if (repeat === 'weekdays') { do d.setUTCDate(d.getUTCDate() + 1); while ([5, 6].includes(d.getUTCDay())); } // Jordan: Fri and Sat off
+  else if (repeat === 'weekly') d.setUTCDate(d.getUTCDate() + 7);
+  else if (repeat === 'monthly') d.setUTCMonth(d.getUTCMonth() + 1);
+  return d.toISOString().slice(0, 10);
+}
+/** When a repeating card is done, the next one appears in To do with the same labels, members and checklist (unticked). */
+function nextOccurrence(db, actor, c) {
+  if (db.prepare("SELECT 1 FROM deliverables WHERE repeat_of = ? AND status != 'cancelled'").get(c.id)) return null;
+  let due = nextDate(c.due_date || todayIn(), c.repeat);
+  while (due < todayIn()) due = nextDate(due, c.repeat);
+  const id = uid('dlv_'); const t = now();
+  db.prepare(`INSERT INTO deliverables (id, tenant_id, project_id, workstream, title, due_date, status, owner_id, qa_reviewer_id, position, created_by, created_at, updated_at, description, labels_json, reminder, repeat, repeat_of)
+      VALUES (?,?,?,?,?,?, 'todo', ?,?,?,?,?,?,?,?,?,?,?)`).run(id, c.tenant_id, c.project_id, c.workstream, c.title, due, c.owner_id, c.qa_reviewer_id,
+    (db.prepare("SELECT MAX(position) m FROM deliverables WHERE project_id IS ? AND status = 'todo'").get(c.project_id).m ?? 0) + 1, c.created_by || actor.id, t, t, c.description, c.labels_json, c.reminder, c.repeat, c.id);
+  for (const m of memberIds(db, c.id)) db.prepare('INSERT INTO card_members (card_id, user_id, added_by, added_at) VALUES (?,?,?,?)').run(id, m, actor.id, t);
+  for (const w of watcherIds(db, c.id)) db.prepare('INSERT INTO card_watchers (card_id, user_id, added_at) VALUES (?,?,?)').run(id, w, t);
+  for (const it of db.prepare('SELECT text, position FROM card_checklist WHERE card_id = ? ORDER BY position').all(c.id)) db.prepare('INSERT INTO card_checklist (id, tenant_id, card_id, text, position, created_at) VALUES (?,?,?,?,?,?)').run(uid('chk_'), c.tenant_id, id, it.text, it.position, t);
+  activity(db, { id, tenant_id: c.tenant_id }, actor.id, 'created', `repeats ${c.repeat} — next after “${c.title}”`);
+  return id;
+}
+export function watchCard(db, actor, cardId, on = true) {
+  const { c } = cardAccess(db, actor, cardId);
+  if (on) db.prepare('INSERT OR IGNORE INTO card_watchers (card_id, user_id, added_at) VALUES (?,?,?)').run(c.id, actor.id, now());
+  else db.prepare('DELETE FROM card_watchers WHERE card_id = ? AND user_id = ?').run(c.id, actor.id);
+  return { watching: !!on };
+}
+/** Copy a card to my own list (title, description, labels, checklist — unticked). */
+export function copyTask(db, actor, cardId) {
+  const { c } = cardAccess(db, actor, cardId);
+  const n = createTask(db, actor, { title: `${c.title} (copy)`.slice(0, 160), due_date: c.due_date, description: c.description, labels: c.labels_json ? JSON.parse(c.labels_json) : [] });
+  for (const it of db.prepare('SELECT text, position FROM card_checklist WHERE card_id = ? ORDER BY position').all(c.id)) db.prepare('INSERT INTO card_checklist (id, tenant_id, card_id, text, position, created_at) VALUES (?,?,?,?,?,?)').run(uid('chk_'), c.tenant_id, n.id, it.text, it.position, now());
+  return n;
+}
+/** Move a personal task onto a project board I am on. Everyone on it must be on the project. */
+export function moveToProject(db, actor, cardId, projectId) {
+  const { c, manage } = cardAccess(db, actor, cardId);
+  if (c.project_id) throw bad('This card is already on a project board');
+  if (!manage) throw forbid();
+  const acc = projectAccess(db, actor, projectId); if (!acc.onTeam && !acc.manage) throw forbid();
+  const team = participants(db, projectId);
+  const outside = [c.owner_id, ...memberIds(db, c.id)].filter((u) => u && !team.includes(u));
+  if (outside.length) throw bad(`${outside.map((u) => userName(db, u)).join(', ')} ${outside.length === 1 ? 'is' : 'are'} not on that project`);
+  db.prepare('UPDATE deliverables SET project_id = ?, position = ?, rev = rev + 1, updated_at = ? WHERE id = ?').run(projectId, (db.prepare('SELECT MAX(position) m FROM deliverables WHERE project_id = ?').get(projectId).m ?? 0) + 1, now(), c.id);
+  activity(db, c, actor.id, 'moved to project', acc.p.name);
+  return { project_id: projectId };
+}
+export function restoreTask(db, actor, cardId) {
+  const { c, manage } = cardAccess(db, actor, cardId);
+  if (c.status !== 'cancelled') throw bad('Not archived');
+  if (!manage) throw forbid();
+  db.prepare("UPDATE deliverables SET status = 'todo', rev = rev + 1, updated_at = ? WHERE id = ?").run(now(), c.id);
+  activity(db, c, actor.id, 'restored');
   return { ok: true };
 }

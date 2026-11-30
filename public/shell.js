@@ -138,10 +138,29 @@ export function mountShell({ me, api, onSignOut }) {
   document.addEventListener('click', (e) => { if (!userMenu.hidden && !userMenu.contains(e.target)) toggleMenu(false); });
   userMenu.addEventListener('keydown', (e) => { if (e.key === 'Escape') { toggleMenu(false); avatarBtn.focus(); } });
 
+  // ---- the bell: every notification (assignments, comments, mentions, due dates, approvals…), like Trello
+  const bellCount = h('span', { class: 'bell-count', hidden: true });
+  const bellList = h('ul', { class: 'bell-list' });
+  const bellPanel = h('div', { class: 'menu bell-panel', role: 'dialog', 'aria-label': 'Notifications', hidden: true },
+    h('div', { class: 'bell-head' }, h('strong', {}, 'Notifications'), h('button', { type: 'button', class: 'text-link', onclick: async () => { await api('/api/notifications/read', { method: 'POST', body: {} }); refreshBell(); } }, 'Mark all as read')), bellList);
+  const bellBtn = h('button', { class: 'btn btn-ghost btn-icon bell-btn', type: 'button', 'aria-label': 'Notifications', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', onclick: (e) => { e.stopPropagation(); toggleBell(); } }, icon('bell'), bellCount);
+  const ago = (t) => { const m = Math.round((Date.now() - Date.parse(t)) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }); };
+  async function refreshBell() {
+    let n; try { n = await api('/api/notifications'); } catch { return; }
+    bellCount.hidden = !n.unread; bellCount.textContent = n.unread > 99 ? '99+' : String(n.unread);
+    bellBtn.setAttribute('aria-label', n.unread ? `Notifications, ${n.unread} unread` : 'Notifications');
+    bellList.replaceChildren(...(n.items.length ? n.items.map((x) => h('li', {}, h('a', { class: `bell-item${x.read_at ? '' : ' is-unread'}`, href: x.link || '#/', onclick: async () => { toggleBell(false); if (!x.read_at) { await api('/api/notifications/read', { method: 'POST', body: { ids: [x.id] } }); refreshBell(); } } },
+      h('span', { class: 'bell-dot', 'aria-hidden': 'true' }), h('span', { class: 'bell-text' }, h('strong', {}, x.title), x.body ? h('span', { class: 'muted' }, x.body) : null, h('time', { class: 'muted' }, ago(x.created_at))))))
+      : [h('li', { class: 'muted bell-empty' }, 'No notifications yet.')]));
+  }
+  const toggleBell = (force) => { const open = force ?? bellPanel.hidden; bellPanel.hidden = !open; bellBtn.setAttribute('aria-expanded', String(open)); if (open) refreshBell(); };
+  document.addEventListener('click', (e) => { if (!bellPanel.hidden && !bellPanel.contains(e.target)) toggleBell(false); });
+  bellPanel.addEventListener('keydown', (e) => { if (e.key === 'Escape') { toggleBell(false); bellBtn.focus(); } });
+
   const topbar = h('header', { class: 'topbar' },
     button('', { variant: 'ghost', iconName: 'menu', ariaLabel: 'Open menu', onClick: () => shell.classList.add('nav-open') }),
     h('button', { class: 'search-trigger', type: 'button', onclick: () => openPalette() }, icon('search'), h('span', { class: 'label' }, 'Search people, projects, policies and tasks'), h('kbd', {}, navigator.platform?.includes('Mac') ? '⌘K' : 'Ctrl K')),
-    h('div', { class: 'topbar-actions' }, h('div', { class: 'menu-anchor' }, avatarBtn, userMenu)));
+    h('div', { class: 'topbar-actions' }, h('div', { class: 'menu-anchor' }, bellBtn, bellPanel), h('div', { class: 'menu-anchor' }, avatarBtn, userMenu)));
   topbar.firstChild.classList.add('mobile-only');
 
   const banner = h('div', { id: 'banner', role: 'status', 'aria-live': 'polite' });
@@ -167,6 +186,7 @@ export function mountShell({ me, api, onSignOut }) {
     set('approvals', team); set('ws:manager', currentWs === 'manager' ? 0 : team); set('area:work', unread);
   }
   async function refreshInbox() {
+    refreshBell();
     try { inboxItems = (await api('/api/inbox')).items || []; } catch { inboxItems = []; }
     try { unread = (await api('/api/messages/unread')).unread || 0; } catch { /* offline */ }
     paintCounts();
