@@ -1045,3 +1045,29 @@ a.agenda-item:hover { background: var(--color-subtle); }
 .mail-body { white-space: pre-wrap; font: var(--text-sm)/1.5 var(--font-sans); margin: 0; }
 .calib td, .calib th { white-space: nowrap; }
 button.link-row { all: unset; box-sizing: border-box; inline-size: 100%; cursor: pointer; }
+.role-row { align-items: flex-start; }
+
+/* ============================== Daily tasks (Trello-style) ============================== */
+.tasks-page .toolbar { gap: var(--space-3); }
+.tboard { grid-auto-columns: minmax(272px, 340px); align-items: start; }
+.tboard .board-col { background: var(--color-subtle-cool); border-radius: var(--radius-lg); padding: var(--space-3) var(--space-2) var(--space-2); }
+.tboard .board-col-head h2 { text-transform: none; letter-spacing: 0; font-size: var(--text-md) !important; color: var(--color-text); }
+.tcard { gap: 6px; padding: 10px 12px; border-radius: var(--radius); box-shadow: 0 1px 0 var(--color-border-strong); }
+.tlabels { display: flex; flex-wrap: wrap; gap: 4px; }
+.tlabel { display: inline-block; min-inline-size: 40px; padding: 0 8px; border-radius: 4px; font-size: 11px; font-weight: var(--weight-semibold); line-height: 16px; border: 1px solid transparent; }
+.tlabel.big { display: inline-flex; align-items: center; gap: 4px; line-height: 24px; font-size: var(--text-sm); }
+.tlabel-x { all: unset; cursor: pointer; padding-inline: 2px; }
+.tlabel-edit { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.tlabel-add { all: unset; box-sizing: border-box; inline-size: 28px; block-size: 24px; border-radius: 4px; text-align: center; cursor: pointer; border: 1px solid transparent; font-weight: var(--weight-semibold); }
+.tlabel-add:focus-visible, .tlabel-x:focus-visible { outline: 2px solid var(--color-focus); }
+.tproject { display: inline-flex; align-items: center; gap: 4px; font-size: var(--text-xs); color: var(--color-text-3); }
+.tdue { display: inline-flex; align-items: center; gap: 3px; padding: 0 6px; border-radius: 4px; }
+.tdue.is-late { background: var(--color-danger-bg); color: var(--color-danger); font-weight: var(--weight-semibold); }
+.tdue.is-today { background: var(--color-warning-bg); color: var(--color-warning); font-weight: var(--weight-semibold); }
+.tdue.is-done { background: var(--color-success-bg); color: var(--color-success); }
+.tavatars { margin-inline-start: auto; display: flex; }
+.tavatars .avatar { inline-size: 26px; block-size: 26px; font-size: 10px; }
+.tfrom { font-size: 11px; }
+.tempty { grid-column: 1 / -1; }
+.tcol-done .tcard .card-title { color: var(--color-text-2); }
+@media (max-width: 720px) { .tboard { grid-auto-columns: 86%; } }

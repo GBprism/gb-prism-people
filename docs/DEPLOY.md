@@ -300,3 +300,15 @@ Rules:
 5. Who, besides the founders, may open compensation.
 
 **Deployment order:** merge the employee-records PR (#21) first, then this one. Then on the server: `cd ~/gb-prism-people && bash deploy/update.sh` and `sudo systemctl restart gb-prism`. Migration 024 runs on start. `HR_DATA_KEY` must already be set (see Employee records): compensation uses the same encryption.
+
+## Daily tasks (My Work → Tasks)
+
+A Trello-style board for every employee: To do → Doing → Done.
+- **Add a card** at the bottom of a column. Type `@Name` to assign it to a colleague, `today`, `tomorrow` or a weekday for the due date, and `#Label` for a colour label. Cards are due today unless you say otherwise.
+- **Assigned to me / Assigned by me / Both**, plus Today, This week and Overdue filters.
+- **Moving cards:** drag them, use the Column control in the card (phone and keyboard), or press Alt + ←/→. Done keeps the last two weeks.
+- **Card detail:** labels, description, checklist, attachment links, comments and activity. Personal tasks can be archived.
+- **Who can see a task:** only the person it's assigned to and the person who assigned it. Assigning emails the colleague, and their tasks due soon appear on their Home.
+- **Project tasks** assigned to you also appear on this board. They open on their project board and keep the project's review rules.
+
+Migration 025 rebuilds the task table so a task can exist without a project. Existing records and ids are kept.
