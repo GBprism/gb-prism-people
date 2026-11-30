@@ -26,13 +26,18 @@ export function parseQuickAdd(text, people, today) {
     else { const k = DAYS.indexOf(w.slice(0, 3)); const d = new Date(td); const add = (k - d.getDay() + 7) % 7 || 7; d.setDate(d.getDate() + add); due = iso(d); }
     return ' ';
   });
-  return { title: t.replace(/\s+/g, ' ').trim(), owner_id: owner, due_date: due, labels };
+  let repeat = null;
+  // "every day / every weekday / every week / every month" anywhere, or daily/weekdays/weekly/monthly as the last word
+  const kind = (w) => (/weekday/.test(w) ? 'weekdays' : /day|daily/.test(w) ? 'daily' : /week/.test(w) ? 'weekly' : 'monthly');
+  t = t.replace(/\bevery (day|weekday|working day|week|month)\b/i, (m) => { repeat = kind(m.toLowerCase().replace('working day', 'weekday')); return ' '; });
+  if (!repeat) t = t.replace(/\s(daily|weekdays|weekly|monthly)\s*$/i, (m) => { repeat = kind(m.trim().toLowerCase()); return ' '; });
+  return { title: t.replace(/\s+/g, ' ').trim(), owner_id: owner, due_date: due, labels, repeat };
 }
 
 export async function tasksScreen({ api, me, query = '' }) {
   const params = new URLSearchParams(query);
   let view = ['assigned', 'all'].includes(params.get('view')) ? params.get('view') : 'mine';
-  let when_ = 'any';
+  let when_ = 'any'; let labelF = ''; let memberF = ''; let q = ''; let mode = 'board'; let calMonth = null;
   let v;
   const team = await api('/api/team').catch(() => []);
   const photo = (id, name) => team.find((p) => p.id === id) || { name: name || '?' };
@@ -41,7 +46,8 @@ export async function tasksScreen({ api, me, query = '' }) {
   const chips = h('div', { class: 'toolbar' });
   const say = (text) => { status.replaceChildren(h('div', { class: 'banner banner-danger' }, icon('circle-alert'), h('span', {}, text))); setTimeout(() => status.replaceChildren(), 8000); };
   const weekEnd = () => { const d = d0(v.today); d.setDate(d.getDate() + (6 - d.getDay() + 7) % 7); return iso(d); };
-  const shown = (c) => when_ === 'any' || (when_ === 'today' ? c.due_date && c.due_date <= v.today && c.column !== 'done' : when_ === 'week' ? c.due_date && c.due_date <= weekEnd() : c.due_date && c.due_date < v.today && c.column !== 'done');
+  const matches = (c) => (!labelF || c.labels.some((l) => l.text === labelF)) && (!memberF || c.owner_id === memberF || c.members.some((m) => m.id === memberF)) && (!q || `${c.title} ${c.project || ''}`.toLowerCase().includes(q));
+  const shown = (c) => matches(c) && (when_ === 'any' || (when_ === 'today' ? c.due_date && c.due_date <= v.today && c.column !== 'done' : when_ === 'week' ? c.due_date && c.due_date <= weekEnd() : c.due_date && c.due_date < v.today && c.column !== 'done'));
   async function load() { v = await api(`/api/tasks?view=${view}`); draw(); }
 
   async function move(card, column, pos = {}) {
@@ -61,12 +67,16 @@ export async function tasksScreen({ api, me, query = '' }) {
     h('span', { class: 'card-title' }, c.title),
     c.project ? h('span', { class: 'tproject' }, icon('briefcase'), c.project, c.stage && c.column === 'doing' && c.stage !== 'in_progress' ? ` · ${v.stages[c.stage]}` : '') : null,
     h('span', { class: 'card-foot' },
+      c.start_date && c.due_date ? h('span', { class: 'card-meta' }, `${fmtShort(c.start_date)} –`) : null,
       c.due_date ? h('span', { class: `tdue${c.column === 'done' ? ' is-done' : overdue ? ' is-late' : isToday ? ' is-today' : ''}` }, icon('clock'), isToday ? 'Today' : fmtShort(c.due_date)) : null,
       c.checklist.total ? h('span', { class: `card-meta${c.checklist.done === c.checklist.total ? ' is-done' : ''}` }, icon('list-checks'), `${c.checklist.done}/${c.checklist.total}`) : null,
       c.links ? h('span', { class: 'card-meta' }, icon('paperclip'), String(c.links)) : null,
       c.comments ? h('span', { class: 'card-meta' }, icon('messages-square'), String(c.comments)) : null,
-      h('span', { class: 'tavatars' },
-        c.owner ? h('span', { title: `Assigned to ${c.owner}` }, avatar(photo(c.owner_id, c.owner), 'sm')) : null),
+      c.repeat ? h('span', { class: 'card-meta', title: `Repeats ${c.repeat}` }, icon('refresh-cw')) : null,
+      c.watcher_ids.includes(me.id) ? h('span', { class: 'card-meta', title: 'You are watching' }, icon('eye')) : null,
+      h('span', { class: 'tavatars face-stack' },
+        c.owner ? h('span', { title: `Assigned to ${c.owner}` }, avatar(photo(c.owner_id, c.owner), 'sm')) : null,
+        c.members.map((m) => h('span', { title: `Member: ${m.name}` }, avatar(photo(m.id, m.name), 'sm')))),
     ), c.created_by && c.created_by !== c.owner_id ? h('span', { class: 'tfrom muted' }, c.owner_id === me.id ? `From ${c.creator}` : `For ${c.owner}`) : null));
     return el;
   }
@@ -77,7 +87,7 @@ export async function tasksScreen({ api, me, query = '' }) {
     function openForm() {
       const t = textarea({ rows: 2, class: 'textarea', placeholder: 'Task — @name to assign, “tomorrow” or a weekday, #label', 'aria-label': `New card in ${col.label}` });
       const hint = h('p', { class: 'muted small' });
-      const preview = () => { const p = parseQuickAdd(t.value, v.people, v.today); hint.textContent = [p.owner_id ? `→ ${v.people.find((x) => x.id === p.owner_id).name}` : '→ you', p.due_date === null ? 'no date' : `due ${p.due_date ? fmtShort(p.due_date) : 'today'}`, ...p.labels.map((l) => `#${l.text}`)].join(' · '); };
+      const preview = () => { const p = parseQuickAdd(t.value, v.people, v.today); hint.textContent = [p.owner_id ? `→ ${v.people.find((x) => x.id === p.owner_id).name}` : '→ you', p.due_date === null ? 'no date' : `due ${p.due_date ? fmtShort(p.due_date) : 'today'}`, p.repeat ? `repeats ${p.repeat}` : null, ...p.labels.map((l) => `#${l.text}`)].filter(Boolean).join(' · '); };
       const save = async () => {
         const p = parseQuickAdd(t.value, v.people, v.today); if (!p.title) return reset();
         try { await api('/api/tasks', { method: 'POST', body: { ...p, status: col.key === 'doing' ? 'in_progress' : 'todo', owner_id: p.owner_id || (view === 'assigned' ? null : me.id) || me.id } }); toast(p.owner_id && p.owner_id !== me.id ? `Assigned to ${v.people.find((x) => x.id === p.owner_id).name}` : 'Card added'); await load(); }
@@ -109,11 +119,44 @@ export async function tasksScreen({ api, me, query = '' }) {
 
   function draw() {
     const count = (f) => v.cards.filter(f).length;
+    const allLabels = [...new Set(v.cards.flatMap((c) => c.labels.map((l) => l.text)).filter(Boolean))].sort();
+    const lab = select([['', 'All labels'], ...allLabels.map((l) => [l, l])], { class: 'select select-sm', 'aria-label': 'Filter by label', onchange: (e) => { labelF = e.target.value; draw(); } }); lab.value = labelF;
+    const mem = select([['', 'Everyone'], ...v.people.map((p) => [p.id, p.name])], { class: 'select select-sm', 'aria-label': 'Filter by member', onchange: (e) => { memberF = e.target.value; draw(); } }); mem.value = memberF;
+    const search = input({ type: 'search', class: 'input input-sm', placeholder: 'Search cards', 'aria-label': 'Search cards', value: q, oninput: (e) => { q = e.target.value.toLowerCase(); clearTimeout(search._t); search._t = setTimeout(() => { draw(); document.querySelector('input[aria-label="Search cards"]')?.focus(); }, 250); } });
+    const modeSeg = h('div', { class: 'seg', role: 'group', 'aria-label': 'View' }, [['board', 'Board'], ['calendar', 'Calendar']].map(([k, t]) => h('button', { type: 'button', class: 'seg-btn', 'aria-pressed': String(mode === k), onclick: () => { mode = k; draw(); } }, t)));
     chips.replaceChildren(
-      filterChips([{ value: 'mine', label: 'Assigned to me' }, { value: 'assigned', label: 'Assigned by me' }, { value: 'all', label: 'Both' }], view, (x) => { view = x; history.replaceState(null, '', `#/tasks?view=${x}`); load(); }),
+      filterChips([{ value: 'mine', label: 'Assigned to me' }, { value: 'assigned', label: 'Assigned by me' }, { value: 'all', label: 'Both' }, { value: 'archived', label: 'Archived' }], view, (x) => { view = x; history.replaceState(null, '', `#/tasks?view=${x}`); load(); }),
+      h('div', { class: 'row tfilters' }, modeSeg, search, allLabels.length ? lab : null, view !== 'mine' ? mem : null),
       filterChips([{ value: 'any', label: 'Any date' }, { value: 'today', label: 'Today', count: count((c) => c.due_date && c.due_date <= v.today && c.column !== 'done') }, { value: 'week', label: 'This week' }, { value: 'overdue', label: 'Overdue', count: count((c) => c.due_date && c.due_date < v.today && c.column !== 'done') }], when_, (x) => { when_ = x; draw(); }));
+    if (view === 'archived') {
+      boardEl.replaceChildren(h('ul', { class: 'attn-list tarchive' }, v.cards.length ? v.cards.filter(matches).map((c) => h('li', {}, h('div', { class: 'attn-row' }, h('span', { class: 'attn-icon' }, icon('list-checks')), h('span', { class: 'attn-text' }, h('strong', {}, c.title), h('span', { class: 'muted' }, c.owner ? `Assigned to ${c.owner}` : '')),
+        h('span'), button('Restore', { size: 'sm', iconName: 'rotate-ccw', onClick: async () => { try { await api(`/api/tasks/${c.id}/restore`, { method: 'POST' }); toast('Restored to To do'); load(); } catch (e) { toast(e.message, 'danger'); } } }))))
+          : [h('li', {}, emptyState({ iconName: 'list-checks', title: 'Nothing archived in the last three months' }))]));
+      return;
+    }
+    if (mode === 'calendar') return drawCalendar();
+    boardEl.className = 'board tboard';
     boardEl.replaceChildren(...v.columns.map(columnEl));
     if (!v.cards.length) boardEl.append(h('div', { class: 'tempty' }, emptyState({ iconName: 'list-checks', title: view === 'assigned' ? 'You have not assigned anything yet' : 'No tasks yet', text: 'Click “Add a card”. Type @ and a name to assign it to a colleague.' })));
+  }
+
+  /** Month calendar of cards by due date (Trello's Calendar view). Click a card to open it. */
+  function drawCalendar() {
+    const first = calMonth || `${v.today.slice(0, 7)}-01`;
+    const start = d0(first); const month = start.getMonth();
+    const grid = new Date(start); grid.setDate(1 - start.getDay());
+    const cells = Array.from({ length: 42 }, (_, i) => { const d = new Date(grid); d.setDate(grid.getDate() + i); return iso(d); });
+    const shift = (n) => { const d = d0(first); d.setMonth(d.getMonth() + n); calMonth = iso(d).slice(0, 7) + '-01'; draw(); };
+    const cards = v.cards.filter(matches);
+    boardEl.className = 'tcal-wrap';
+    boardEl.replaceChildren(h('div', { class: 'tcal-head' }, button('', { size: 'sm', variant: 'ghost', iconName: 'chevron-left', ariaLabel: 'Previous month', onClick: () => shift(-1) }),
+      h('strong', { 'aria-live': 'polite' }, start.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })), button('', { size: 'sm', variant: 'ghost', iconName: 'chevron-right', ariaLabel: 'Next month', onClick: () => shift(1) })),
+    h('div', { class: 'tcal', role: 'grid' }, ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((n) => h('span', { class: 'mini-dow', role: 'columnheader' }, n)),
+      cells.map((day) => { const list = cards.filter((c) => c.due_date === day);
+        return h('div', { class: `tcal-day${d0(day).getMonth() !== month ? ' is-out' : ''}${day === v.today ? ' is-today' : ''}`, role: 'gridcell', 'aria-label': `${fmtShort(day)}: ${list.length} card${list.length === 1 ? '' : 's'}` },
+          h('span', { class: 'mini-num' }, String(d0(day).getDate())),
+          list.map((c) => h('button', { type: 'button', class: `tcal-card${c.column === 'done' ? ' is-done' : c.due_date < v.today ? ' is-late' : ''}`, onclick: () => open(c), title: c.title }, c.labels[0] ? h('span', { class: `tcal-bar block-${c.labels[0].color}`, 'aria-hidden': 'true' }) : null, c.title))); })),
+    cards.some((c) => !c.due_date) ? h('p', { class: 'muted small' }, `${cards.filter((c) => !c.due_date).length} card(s) without a due date are on the board.`) : h('span'));
   }
 
   async function open(card) {
@@ -141,10 +184,21 @@ export async function tasksScreen({ api, me, query = '' }) {
     const linkUrl = input({ class: 'input input-sm', type: 'url', placeholder: 'https://docs.google.com/…', 'aria-label': 'Link' });
     const involved = v.people.filter((p) => [d.owner_id, d.created_by].includes(p.id) && p.id !== me.id);
     const box = composer({ people: involved, cards: [], placeholder: 'Write a comment…', label: 'Comment' });
+    const start = input({ id: 'tk-start', type: 'date', value: d.start_date || '', onchange: (e) => patch({ start_date: e.target.value || null }) });
+    const rem = select([['1d', '1 day before'], ['2d', '2 days before'], ['same', 'On the day'], ['none', 'No reminder']], { id: 'tk-rem', onchange: (e) => patch({ reminder: e.target.value }) }); rem.value = d.reminder || '1d';
+    const rep = select([['', 'Does not repeat'], ['daily', 'Every day'], ['weekdays', 'Every working day (Sun–Thu)'], ['weekly', 'Every week'], ['monthly', 'Every month']], { id: 'tk-rep', onchange: (e) => patch({ repeat: e.target.value || null }) }); rep.value = d.repeat || '';
+    const members = new Set(d.members.map((m) => m.id));
+    const memList = h('div', { class: 'tmembers' }, v.people.filter((p) => p.id !== d.owner_id).map((p) => h('label', { class: 'check-row' }, h('input', { type: 'checkbox', checked: members.has(p.id), onchange: (e) => { if (e.target.checked) members.add(p.id); else members.delete(p.id); patch({ members: [...members] }); } }), avatar(photo(p.id, p.name), 'sm'), p.name)));
+    const watching = d.watcher_ids.includes(me.id);
+    const proj = select([['', 'Move to a project board…'], ...v.projects.map((p) => [p.id, p.name])], { 'aria-label': 'Move to a project board', class: 'select select-sm' });
     close = openDrawer({ title: d.title, iconName: 'list-checks', body: h('div', { class: 'stack card-detail' },
       d.created_by && d.created_by !== d.owner_id ? h('p', { class: 'muted' }, `Assigned by ${d.creator} to ${d.owner}`) : null,
+      h('div', { class: 'row' }, button(watching ? 'Watching' : 'Watch', { size: 'sm', variant: watching ? 'secondary' : 'ghost', iconName: 'eye', onClick: async () => { await api(`/api/tasks/${card.id}/watch`, { method: 'POST', body: { on: !watching } }); toast(watching ? 'Stopped watching' : 'You will be notified about this card'); refresh(); } }),
+        button('Copy', { size: 'sm', variant: 'ghost', iconName: 'plus', onClick: async () => { await api(`/api/tasks/${card.id}/copy`, { method: 'POST' }); toast('Copied to your To do'); close(); load(); } })),
       field({ label: 'Title', id: 'tk-title', control: title }),
-      h('div', { class: 'form-grid' }, field({ label: 'Column', id: 'tk-col', control: col }), field({ label: 'Due date', id: 'tk-due', control: due }), field({ label: 'Assigned to', id: 'tk-owner', control: owner })),
+      h('div', { class: 'form-grid' }, field({ label: 'Column', id: 'tk-col', control: col }), field({ label: 'Assigned to', id: 'tk-owner', control: owner }),
+        field({ label: 'Start date', id: 'tk-start', control: start }), field({ label: 'Due date', id: 'tk-due', control: due }), field({ label: 'Reminder', id: 'tk-rem', control: rem }), field({ label: 'Repeat', id: 'tk-rep', control: rep })),
+      h('details', { class: 'tmembers-box', open: d.members.length ? true : null }, h('summary', {}, `Members${d.members.length ? ` (${d.members.length})` : ''} — they see the card and are notified`), memList),
       h('h3', { class: 'kv-head' }, 'Labels'), labelBox,
       field({ label: 'Description', id: 'tk-desc', control: desc }),
       h('h3', { class: 'kv-head' }, `Checklist ${d.checklist.total ? `(${d.checklist.done}/${d.checklist.total})` : ''}`), chk, newItem,
@@ -153,6 +207,7 @@ export async function tasksScreen({ api, me, query = '' }) {
       h('h3', { class: 'kv-head' }, 'Comments'), h('ol', { class: 'card-comments' }, d.comment_items.map((k) => h('li', {}, h('div', { class: 'comment-head' }, avatar(photo(k.author_id, k.author), 'sm'), h('strong', {}, k.author), h('time', { class: 'muted' }, when(k.created_at))), h('p', {}, renderRich(k.body, { people: v.people }))))),
       box.el, h('div', { class: 'row' }, button('Comment', { variant: 'primary', iconName: 'send', onClick: async () => { const body = box.value(); if (!body) return; try { await api(`/api/cards/${card.id}/comments`, { method: 'POST', body: { body, mentions: box.mentions() } }); box.clear(); refresh(); } catch (e) { toast(e.message, 'danger'); } } })),
       h('details', { class: 'card-activity' }, h('summary', {}, 'Activity'), h('ul', {}, d.activity.map((a) => h('li', {}, h('strong', {}, a.actor || ''), ` ${a.action}${a.detail ? `: ${a.detail}` : ''} `, h('time', { class: 'muted' }, when(a.created_at)))))),
+      v.projects.length && d.created_by === me.id ? h('div', { class: 'edit-row' }, proj, button('Move', { size: 'sm', onClick: async () => { if (!proj.value) return; try { await api(`/api/tasks/${card.id}/to-project`, { method: 'POST', body: { project_id: proj.value } }); toast('Moved to the project board'); close(); load(); } catch (e) { toast(e.message, 'danger'); } } })) : null,
       button('Archive', { size: 'sm', variant: 'ghost', iconName: 'trash-2', onClick: async () => { try { await api(`/api/tasks/${card.id}/archive`, { method: 'POST' }); close(); toast('Archived'); load(); } catch (e) { toast(e.message, 'danger'); } } })) });
     document.querySelector('.drawer')?.classList.add('card-drawer');
   }

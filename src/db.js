@@ -646,6 +646,20 @@ export const MIGRATIONS = [
    CREATE INDEX deliverables_owner ON deliverables(owner_id);
    CREATE INDEX deliverables_project ON deliverables(project_id, status);
    CREATE INDEX deliverables_creator ON deliverables(created_by);` },
+
+  // ---- 026 Trello parity: in-app notifications for every email event, card members and watchers, start dates,
+  //      reminders and repeating cards ----
+  `CREATE TABLE notifications (
+     id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, user_id TEXT NOT NULL REFERENCES users(id), kind TEXT NOT NULL, title TEXT NOT NULL,
+     body TEXT, link TEXT, dedupe_key TEXT NOT NULL, created_at TEXT NOT NULL, read_at TEXT, UNIQUE(user_id, dedupe_key));
+   CREATE INDEX notifications_user ON notifications(user_id, read_at, created_at);
+   CREATE TABLE card_members (card_id TEXT NOT NULL REFERENCES deliverables(id), user_id TEXT NOT NULL REFERENCES users(id), added_by TEXT, added_at TEXT NOT NULL, PRIMARY KEY (card_id, user_id));
+   CREATE TABLE card_watchers (card_id TEXT NOT NULL REFERENCES deliverables(id), user_id TEXT NOT NULL REFERENCES users(id), added_at TEXT NOT NULL, PRIMARY KEY (card_id, user_id));
+   ALTER TABLE deliverables ADD COLUMN start_date TEXT;
+   ALTER TABLE deliverables ADD COLUMN reminder TEXT;
+   ALTER TABLE deliverables ADD COLUMN repeat TEXT;
+   ALTER TABLE deliverables ADD COLUMN repeat_of TEXT;
+   CREATE INDEX card_members_user ON card_members(user_id);`,
 ];
 
 export function openDb(file = process.env.DB_FILE || 'data/prism-people.db') {

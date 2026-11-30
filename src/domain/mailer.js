@@ -28,6 +28,9 @@ export function emailOn(db, userId) {
 export function notify(db, { tenantId, to, event, subject, text, link, key }) {
   const list = [].concat(to).filter(Boolean);
   for (const userId of new Set(list)) {
+    // every notification also lands in the in-app bell (even for people who switched emails off)
+    db.prepare('INSERT OR IGNORE INTO notifications (id, tenant_id, user_id, kind, title, body, link, dedupe_key, created_at) VALUES (?,?,?,?,?,?,?,?,?)')
+      .run(uid('nfy_'), tenantId, userId, event, String(subject).slice(0, 180), String(text || '').slice(0, 500), link || null, `${event}:${key}`, now());
     const u = db.prepare('SELECT id, name, email, active FROM users WHERE id = ? AND tenant_id = ?').get(userId, tenantId);
     if (!u?.active || !u.email || !emailOn(db, u.id)) continue;
     const url = `${baseUrl(db, tenantId)}/${link || ''}`;
@@ -53,4 +56,15 @@ export function notifyExternal(db, { tenantId, senderId, to, event, subject, tex
   db.prepare(`INSERT OR IGNORE INTO notification_outbox (id, tenant_id, dedupe_key, event, recipient_id, to_email, subject, body, link, task_ref, scheduled_for, mode, status, created_at)
       VALUES (?,?,?,?,?,?,?,?, '', 'event', ?, 'live', 'queued', ?)`).run(uid('ntf_'), tenantId, `ext:${event}:${key}`, event, senderId, to, subject.slice(0, 180), text, now(), now());
   return true;
+}
+
+/** The bell: latest notifications and the unread count. */
+export function myNotifications(db, actor, { limit = 40 } = {}) {
+  const rows = db.prepare('SELECT id, kind, title, body, link, created_at, read_at FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT ?').all(actor.id, limit);
+  return { unread: db.prepare('SELECT COUNT(*) n FROM notifications WHERE user_id = ? AND read_at IS NULL').get(actor.id).n, items: rows };
+}
+export function markNotificationsRead(db, actor, ids = null) {
+  if (Array.isArray(ids) && ids.length) for (const id of ids) db.prepare('UPDATE notifications SET read_at = ? WHERE id = ? AND user_id = ? AND read_at IS NULL').run(now(), id, actor.id);
+  else db.prepare('UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL').run(now(), actor.id);
+  return { ok: true };
 }

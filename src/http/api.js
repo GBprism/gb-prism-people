@@ -34,6 +34,7 @@ import * as srv from '../domain/surveys.js';
 import * as life from '../domain/lifecycle.js';
 import * as clo from '../domain/closeout.js';
 import { notifyExternal } from '../domain/mailer.js';
+import * as mailer from '../domain/mailer.js';
 import { previewLeaveboard, applyLeaveboard, postOpeningBalances, reconcile, compareSnapshots } from '../imports/leaveboard.js';
 import { previewPlans, applyPlans, previewHistory, applyHistory } from '../imports/pms.js';
 import { previewGbForms, applyGbForms } from '../imports/gbform.js';
@@ -628,6 +629,12 @@ export function buildApi(db) {
   // ------------------------------------------------------- daily tasks --
   r.get('/api/tasks', ({ actor, ctx }) => board.myBoard(db, actor, { view: q(ctx, 'view') || 'mine' }));
   r.post('/api/tasks', ({ actor, body }) => board.createTask(db, actor, body || {}));
+  r.post('/api/tasks/:id/watch', ({ actor, params, body }) => board.watchCard(db, actor, params.id, body?.on !== false));
+  r.post('/api/tasks/:id/copy', ({ actor, params }) => board.copyTask(db, actor, params.id));
+  r.post('/api/tasks/:id/to-project', ({ actor, params, body }) => board.moveToProject(db, actor, params.id, body?.project_id));
+  r.post('/api/tasks/:id/restore', ({ actor, params }) => board.restoreTask(db, actor, params.id));
+  r.get('/api/notifications', ({ actor }) => mailer.myNotifications(db, actor));
+  r.post('/api/notifications/read', ({ actor, body }) => mailer.markNotificationsRead(db, actor, body?.ids || null));
   r.post('/api/tasks/:id/archive', ({ actor, params }) => board.archiveTask(db, actor, params.id));
   r.post('/api/tasks/:id/move', ({ actor, params, body }) => board.moveTask(db, actor, params.id, body || {}));
   r.get('/api/projects/:id/board', ({ actor, params }) => board.boardView(db, actor, params.id));
