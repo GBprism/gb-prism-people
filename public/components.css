@@ -1045,3 +1045,4 @@ a.agenda-item:hover { background: var(--color-subtle); }
 .mail-body { white-space: pre-wrap; font: var(--text-sm)/1.5 var(--font-sans); margin: 0; }
 .calib td, .calib th { white-space: nowrap; }
 button.link-row { all: unset; box-sizing: border-box; inline-size: 100%; cursor: pointer; }
+.role-row { align-items: flex-start; }

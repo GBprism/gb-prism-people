@@ -315,6 +315,27 @@ export function buildApi(db) {
       return { ok: true };
     });
   });
+  // Roles. Only admins change them; the partner role (founder decisions) only by a partner. Nobody removes
+  // their own admin access, and there is always at least one admin.
+  const ROLES = ['people_ops', 'admin', 'partner'];
+  r.post('/api/admin/roster/:id/roles', ({ actor, params, body }) => {
+    if (!has(actor, 'admin')) throw forbid('Only an admin changes roles');
+    const u = db.prepare('SELECT * FROM users WHERE id = ? AND tenant_id = ?').get(params.id, actor.tenantId); if (!u) throw notFound();
+    const want = [...new Set((body?.roles || []).filter((x) => ROLES.includes(x)))];
+    const cur = db.prepare('SELECT role FROM user_roles WHERE user_id = ?').all(u.id).map((x) => x.role).filter((x) => ROLES.includes(x));
+    const changes = ROLES.filter((x) => want.includes(x) !== cur.includes(x));
+    if (changes.includes('partner') && !has(actor, 'partner')) throw forbid('Only a partner grants or removes the partner role');
+    if (u.id === actor.id && cur.includes('admin') && !want.includes('admin')) throw bad('You cannot remove your own admin access');
+    if (cur.includes('admin') && !want.includes('admin') && db.prepare("SELECT COUNT(*) n FROM user_roles r JOIN users x ON x.id = r.user_id WHERE r.role = 'admin' AND x.tenant_id = ? AND x.active = 1").get(actor.tenantId).n <= 1) throw bad('There must always be at least one admin');
+    tx(db, () => {
+      for (const x of changes) {
+        if (want.includes(x)) db.prepare('INSERT OR IGNORE INTO user_roles (user_id, role) VALUES (?, ?)').run(u.id, x);
+        else db.prepare('DELETE FROM user_roles WHERE user_id = ? AND role = ?').run(u.id, x);
+      }
+    });
+    audit(db, { tenantId: actor.tenantId, actorId: actor.id, action: 'roster.roles', entity: 'user', entityId: u.id, before: { roles: cur }, after: { roles: want } });
+    return { roles: want };
+  });
   r.get('/api/admin/aliases', ({ actor }) => { ops(actor); return db.prepare('SELECT a.*, u.name FROM identity_aliases a LEFT JOIN users u ON u.id = a.user_id WHERE a.tenant_id = ?').all(actor.tenantId); });
   r.post('/api/admin/aliases', ({ actor, body }) => { ops(actor);
     if (!body.alias || !body.source || !body.userId) throw bad('alias, source and userId required');

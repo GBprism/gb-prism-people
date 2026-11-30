@@ -64,7 +64,12 @@ export async function adminDashboardScreen({ api }) {
 }
 
 // ----------------------------------------------------------------- Roster --
-export async function adminRosterScreen({ api }) {
+const ROLE_INFO = [
+  ['people_ops', 'People Ops', 'HR operations: roster, leave and expense queues, letters, CV updates, onboarding and offboarding, imports and reminders. No salaries, ID numbers or bank details.'],
+  ['admin', 'Admin', 'Everything People Ops has, plus Employee records (salaries, ID numbers, IBANs), settings, the audit log and role changes.'],
+  ['partner', 'Partner (founder)', 'Founder decisions: confirming results, calibration, promotions and compensation. Only a partner can grant it.'],
+];
+export async function adminRosterScreen({ api, me = null }) {
   const rows = await api('/api/admin/roster');
   const people = rows.filter((u) => u.active).map((u) => [u.id, u.name]);
   const edit = (u) => {
@@ -76,7 +81,13 @@ export async function adminRosterScreen({ api }) {
     openDrawer({ title: u.name, iconName: 'users', body: h('div', { class: 'stack' },
       h('p', { class: 'muted' }, 'Changes start a new employment record from the effective date; the old one is kept as history.'),
       field({ label: 'Title', id: 're_title', control: title }), field({ label: 'Manager', id: 're_mgr', control: mgr }), field({ label: 'Backup approver', id: 're_bk', control: bk }),
-      field({ label: 'Joining date', id: 're_hire', control: hire }), field({ label: 'Probation ends', id: 're_prob', control: prob }), field({ label: 'Effective from', id: 're_from', control: from })),
+      field({ label: 'Joining date', id: 're_hire', control: hire }), field({ label: 'Probation ends', id: 're_prob', control: prob }), field({ label: 'Effective from', id: 're_from', control: from }),
+      me?.nav?.hr ? (() => {
+        const picks = new Set(u.roles);
+        return h('fieldset', { class: 'hr-group' }, h('legend', {}, 'Access'),
+          ...ROLE_INFO.map(([k, label, text]) => h('label', { class: 'check-row role-row' }, h('input', { type: 'checkbox', checked: u.roles.includes(k), 'aria-label': label, onchange: (e) => (e.target.checked ? picks.add(k) : picks.delete(k)) }), h('span', {}, h('strong', {}, label), h('span', { class: 'muted small' }, ` — ${text}`)))),
+          button('Save access', { size: 'sm', iconName: 'shield-check', onClick: async () => { if (await run(() => api(`/api/admin/roster/${u.id}/roles`, { method: 'POST', body: { roles: [...picks] } }), 'Access updated')) location.reload(); } }));
+      })() : null),
     footer: (close) => h('div', { class: 'row' }, button('Cancel', { onClick: close }), button('Save', { variant: 'primary', iconName: 'check', onClick: async () => {
       const ok = await run(() => api(`/api/admin/roster/${u.id}/employment`, { method: 'POST', body: { title: title.value, managerId: mgr.value || null, backupId: bk.value || null, hireDate: hire.value || null, probationEnd: prob.value || null, effectiveFrom: from.value } }), 'Roster updated');
       if (ok) close();

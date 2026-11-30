@@ -142,7 +142,7 @@ function home() { return homeScreen({ api, me: ME }); }
 function admin(tab = 'dashboard') {
   const screens = { dashboard: adminDashboardScreen, roster: adminRosterScreen, policy: adminPolicyScreen, reminders: adminRemindersScreen, ai: adminAiScreen, audit: adminAuditScreen };
   if (tab === 'imports') return importsScreen({ api, toBase64, render });
-  return (screens[tab] || adminDashboardScreen)({ api });
+  return (screens[tab] || adminDashboardScreen)({ api, me: ME });
 }
 
 boot();
